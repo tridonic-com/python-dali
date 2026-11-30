@@ -59,6 +59,7 @@ from dali.firmware import (
     QueryBlockIncompleteOrFault,
     QueryFirmwareRestartEnabled,
     QueryFirmwareUpdateFeatures,
+    QueryFirmwareUpdateFeaturesResponse,
     QueryFirmwareUpdateReceiverReady,
     QueryFirmwareTransferVersion,
     RestartFirmware,
@@ -81,7 +82,7 @@ class FirmwareUpdateTarget(NamedTuple):
     and control device A3 - and still be different units.
     """
     destination: address.GearShort | address.DeviceShort
-    features: int
+    features: QueryFirmwareUpdateFeaturesResponse
     version: Optional[int]
 
 
@@ -133,9 +134,10 @@ def FindFirmwareUpdateTargets(
     for a in addresses:
         for cls in spaces:
             destination = cls(a)
-            features = _query_value(
-                (yield QueryFirmwareUpdateFeatures(destination)))
-            if features is None:
+            features = (yield QueryFirmwareUpdateFeatures(destination))
+            if not isinstance(
+                    features, QueryFirmwareUpdateFeaturesResponse) \
+                    or not features.valid:
                 continue
             version = _query_value(
                 (yield QueryFirmwareTransferVersion(destination)))
@@ -146,7 +148,7 @@ def FindFirmwareUpdateTargets(
                     else "control gear")
             yield progress(
                 message=f"Short address {a} ({kind}): firmware update "
-                f"features {features:#04x}, version {version}")
+                f"features [{features}], version {version}")
     return found
 
 
@@ -317,16 +319,17 @@ def FirmwareUpdate(
 
     try:
         if verify:
-            features = _query_value(
-                (yield QueryFirmwareUpdateFeatures(destination)))
-            if features is None:
+            features = (yield QueryFirmwareUpdateFeatures(destination))
+            if not isinstance(
+                    features, QueryFirmwareUpdateFeaturesResponse) \
+                    or not features.valid:
                 raise DALISequenceError(
                     f"{destination} did not answer "
                     "QueryFirmwareUpdateFeatures; it may not support "
                     "firmware transfer")
             yield progress(
                 message=f"{destination} firmware update features "
-                f"{features:#04x}")
+                f"[{features}]")
 
         yield StartFirmwareTransfer(destination)
         yield sleep(start_delay)

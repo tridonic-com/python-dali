@@ -301,16 +301,29 @@ class CancelFirmwareUpdate(_AddressedFirmwareCommand):
     _opcode = 0x04
 
 
+class QueryFirmwareUpdateFeaturesResponse(command.BitmapResponse):
+    """The firmware update feature set of part 105 Table 2
+
+    Bit 1 means an integrated bus power supply is present and is
+    disabled for the duration of the update, so the updating tool has
+    to supply bus power itself; 0 means either that there is none, or
+    that its state is left alone throughout.  Bits 2 to 7 are
+    reserved, and are not listed here.
+    """
+
+    bits = ["cancel supported",
+            "bus power supply disabled during update"]
+
+
 class QueryFirmwareUpdateFeatures(_AddressedFirmwareCommand):
     """QUERY FW UPDATE FEATURES - the unit's firmware update features
 
-    Part 105 sections 9.6 and 11.4.1.  A bit map; bit 1 reports an
-    integrated bus power supply that is disabled during the update, in
-    which case the updating tool has to supply bus power itself.
+    Part 105 sections 9.6 and 11.4.1.  Discarded while the firmware
+    update process is enabled.
     """
 
     _opcode = 0x05
-    response = command.NumericResponse
+    response = QueryFirmwareUpdateFeaturesResponse
 
 
 class QueryFirmwareRestartEnabled(_AddressedFirmwareCommand):

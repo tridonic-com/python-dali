@@ -296,7 +296,10 @@ class TestFindFirmwareUpdateTargets(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0].destination, address.DeviceShort(0))
         self.assertEqual(found[0].destination.address, 0)
-        self.assertEqual(found[0].features, 3)
+        # 0x03 sets both bits that part 105 Table 2 defines
+        self.assertTrue(found[0].features.cancel_supported)
+        self.assertTrue(
+            found[0].features.bus_power_supply_disabled_during_update)
         self.assertEqual(found[0].version, 2)
         # The version is only asked for once the features query answered
         self.assertEqual(
