@@ -16,18 +16,18 @@ class TestFirmwareAddresses(unittest.TestCase):
         """
         for addr, expected in (
                 # bits 31..24 = 1111111x, broadcast
-                (address.FirmwareGearBroadcast(), 0xFE),
-                (address.FirmwareDeviceBroadcast(), 0xFF),
+                (address.GearBroadcast(), 0xFE),
+                (address.DeviceBroadcast(), 0xFF),
                 # bits 31..24 = 1111110x, broadcast unaddressed
-                (address.FirmwareGearBroadcastUnaddressed(), 0xFC),
-                (address.FirmwareDeviceBroadcastUnaddressed(), 0xFD),
+                (address.GearBroadcastUnaddressed(), 0xFC),
+                (address.DeviceBroadcastUnaddressed(), 0xFD),
                 # bits 31..24 = 0AAAAAAx, short addressing
-                (address.FirmwareGearShort(0), 0x00),
-                (address.FirmwareDeviceShort(0), 0x01),
-                (address.FirmwareGearShort(1), 0x02),
-                (address.FirmwareDeviceShort(1), 0x03),
-                (address.FirmwareGearShort(63), 0x7E),
-                (address.FirmwareDeviceShort(63), 0x7F),
+                (address.GearShort(0), 0x00),
+                (address.DeviceShort(0), 0x01),
+                (address.GearShort(1), 0x02),
+                (address.DeviceShort(1), 0x03),
+                (address.GearShort(63), 0x7E),
+                (address.DeviceShort(63), 0x7F),
         ):
             f = frame.ForwardFrame(32, 0)
             addr.add_to_frame(f)
@@ -36,12 +36,12 @@ class TestFirmwareAddresses(unittest.TestCase):
     def test_bit_24_selects_the_address_space(self) -> None:
         """the gear and device forms of one address differ only in bit 24"""
         for gear, device in (
-                (address.FirmwareGearBroadcast(),
-                 address.FirmwareDeviceBroadcast()),
-                (address.FirmwareGearBroadcastUnaddressed(),
-                 address.FirmwareDeviceBroadcastUnaddressed()),
-                (address.FirmwareGearShort(37),
-                 address.FirmwareDeviceShort(37)),
+                (address.GearBroadcast(),
+                 address.DeviceBroadcast()),
+                (address.GearBroadcastUnaddressed(),
+                 address.DeviceBroadcastUnaddressed()),
+                (address.GearShort(37),
+                 address.DeviceShort(37)),
         ):
             fg = frame.ForwardFrame(32, 0)
             gear.add_to_frame(fg)
@@ -55,34 +55,41 @@ class TestFirmwareAddresses(unittest.TestCase):
 
     def test_roundtrip(self) -> None:
         """firmware addresses survive address.from_frame()"""
-        for addr in (address.FirmwareGearBroadcast(),
-                     address.FirmwareDeviceBroadcast(),
-                     address.FirmwareGearBroadcastUnaddressed(),
-                     address.FirmwareDeviceBroadcastUnaddressed(),
-                     address.FirmwareGearShort(0),
-                     address.FirmwareDeviceShort(0),
-                     address.FirmwareGearShort(37),
-                     address.FirmwareDeviceShort(37),
-                     address.FirmwareGearShort(63),
-                     address.FirmwareDeviceShort(63)):
+        for addr in (address.GearBroadcast(),
+                     address.DeviceBroadcast(),
+                     address.GearBroadcastUnaddressed(),
+                     address.DeviceBroadcastUnaddressed(),
+                     address.GearShort(0),
+                     address.DeviceShort(0),
+                     address.GearShort(37),
+                     address.DeviceShort(37),
+                     address.GearShort(63),
+                     address.DeviceShort(63)):
             f = frame.ForwardFrame(32, 0)
             addr.add_to_frame(f)
             self.assertEqual(address.from_frame(f), addr)
 
     def test_short_address_range(self) -> None:
-        for cls in (address.FirmwareGearShort, address.FirmwareDeviceShort):
+        for cls in (address.GearShort, address.DeviceShort):
             self.assertRaises(ValueError, cls, -1)
             self.assertRaises(ValueError, cls, 64)
             self.assertRaises(ValueError, cls, None)
 
     def test_wrong_frame_size(self) -> None:
-        """firmware addresses refuse to go into 16- and 24-bit frames"""
-        for bits in (16, 24):
+        """each address still refuses the other family's frame size
+
+        Gaining a 32-bit encoding does not make a control gear
+        address usable in a 24-bit frame, or the reverse.
+        """
+        for bits, addrs in (
+                (16, (address.DeviceBroadcast(),
+                      address.DeviceBroadcastUnaddressed(),
+                      address.DeviceShort(1))),
+                (24, (address.GearBroadcast(),
+                      address.GearBroadcastUnaddressed(),
+                      address.GearShort(1)))):
             f = frame.ForwardFrame(bits, 0)
-            for addr in (address.FirmwareGearBroadcast(),
-                         address.FirmwareDeviceBroadcast(),
-                         address.FirmwareGearShort(1),
-                         address.FirmwareDeviceShort(1)):
+            for addr in addrs:
                 self.assertRaises(
                     IncompatibleFrame, addr.add_to_frame, f)
 
@@ -96,9 +103,17 @@ class TestFirmwareAddresses(unittest.TestCase):
             f = frame.ForwardFrame(32, b << 24)
             self.assertIsNone(address.from_frame(f))
 
-    def test_gear_and_device_addresses_ignore_32_bit_frames(self) -> None:
+    def test_ordinary_addresses_decode_32_bit_frames(self) -> None:
+        """the same address classes serve 32-bit frames
+
+        There is no separate family for firmware transfer: bit 24
+        picks the address space, exactly as the frame size does in
+        part 102 and part 103.
+        """
         f = frame.ForwardFrame(32, 0xFEFB0000)
-        self.assertIsInstance(address.from_frame(f), address.FirmwareAddress)
+        self.assertEqual(address.from_frame(f), address.GearBroadcast())
+        f = frame.ForwardFrame(32, 0xFFFB0000)
+        self.assertEqual(address.from_frame(f), address.DeviceBroadcast())
 
 
 class TestFirmwareCommands(unittest.TestCase):
@@ -108,7 +123,7 @@ class TestFirmwareCommands(unittest.TestCase):
         The opcodes are those of Table 6, sent to the control gear
         broadcast address of Table 1.
         """
-        bcast = address.FirmwareGearBroadcast()
+        bcast = address.GearBroadcast()
         for cls, expected in (
                 (firmware.StartFirmwareTransfer, 0xFEFB0000),
                 (firmware.RestartFirmware, 0xFEFB0100),
@@ -127,14 +142,14 @@ class TestFirmwareCommands(unittest.TestCase):
 
     def test_control_device_commands_set_bit_24(self) -> None:
         """the same command to the device address space differs by bit 24"""
-        gear = firmware.StartFirmwareTransfer(address.FirmwareGearShort(3))
-        device = firmware.StartFirmwareTransfer(address.FirmwareDeviceShort(3))
+        gear = firmware.StartFirmwareTransfer(address.GearShort(3))
+        device = firmware.StartFirmwareTransfer(address.DeviceShort(3))
         self.assertEqual(gear.frame.as_integer, 0x06FB0000)
         self.assertEqual(device.frame.as_integer, 0x07FB0000)
 
     def test_no_command_is_sent_twice(self) -> None:
         """neither Table 6 nor Table 7 marks any command "send twice" """
-        bcast = address.FirmwareGearBroadcast()
+        bcast = address.GearBroadcast()
         for cls in (firmware.StartFirmwareTransfer,
                     firmware.RestartFirmware,
                     firmware.EnableRestart,
@@ -164,17 +179,28 @@ class TestFirmwareCommands(unittest.TestCase):
         self.assertRaises(ValueError, firmware.StartFirmwareTransfer, 5)
         self.assertRaises(ValueError, firmware.StartFirmwareTransfer, 64)
 
-    def test_rejects_other_address_families(self) -> None:
-        """control gear and control device addresses are not accepted"""
-        self.assertRaises(ValueError,
-                          firmware.StartFirmwareTransfer, address.Broadcast())
+    def test_accepts_gear_and_device_addresses(self) -> None:
+        """the ordinary address classes are the firmware destinations"""
+        for addr in (address.GearBroadcast(),
+                     address.DeviceBroadcast(),
+                     address.GearBroadcastUnaddressed(),
+                     address.DeviceBroadcastUnaddressed(),
+                     address.GearShort(3),
+                     address.DeviceShort(3)):
+            self.assertEqual(
+                firmware.StartFirmwareTransfer(addr).destination, addr)
+
+    def test_rejects_group_addresses(self) -> None:
+        """part 105 Table 1 defines no group address"""
         self.assertRaises(
-            ValueError, firmware.StartFirmwareTransfer, address.DeviceShort(3))
+            ValueError, firmware.StartFirmwareTransfer, address.GearGroup(0))
+        self.assertRaises(
+            ValueError, firmware.StartFirmwareTransfer, address.DeviceGroup(7))
 
     def test_frame_size(self) -> None:
         """all firmware transfer commands use 32-bit frames"""
-        gear = address.FirmwareGearBroadcast()
-        device = address.FirmwareDeviceBroadcast()
+        gear = address.GearBroadcast()
+        device = address.DeviceBroadcast()
         for cmd in (firmware.StartFirmwareTransfer(gear),
                     firmware.StartFirmwareTransfer(device),
                     firmware.BeginBlock(0),
@@ -207,11 +233,11 @@ class TestFirmwareCommands(unittest.TestCase):
         """bit 24 of a decoded frame picks the address space"""
         gear = command.from_frame(frame.ForwardFrame(32, 0x0AFB0A00))
         assert isinstance(gear, firmware._AddressedFirmwareCommand)
-        self.assertEqual(gear.destination, address.FirmwareGearShort(5))
+        self.assertEqual(gear.destination, address.GearShort(5))
 
         device = command.from_frame(frame.ForwardFrame(32, 0x0BFB0A00))
         assert isinstance(device, firmware._AddressedFirmwareCommand)
-        self.assertEqual(device.destination, address.FirmwareDeviceShort(5))
+        self.assertEqual(device.destination, address.DeviceShort(5))
 
     def test_block_data_is_never_an_addressed_command(self) -> None:
         """block payload that looks like a marker byte still decodes as data"""
@@ -225,7 +251,7 @@ class TestFirmwareCommands(unittest.TestCase):
 
     def test_queries(self) -> None:
         """queries expect a response, other commands do not"""
-        bcast = address.FirmwareGearBroadcast()
+        bcast = address.GearBroadcast()
         for cls in (firmware.QueryFirmwareUpdateFeatures,
                     firmware.QueryFirmwareRestartEnabled,
                     firmware.QueryFirmwareUpdateReceiverReady,

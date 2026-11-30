@@ -216,14 +216,20 @@ Detailed changes
   value)
 
 - New module ``dali.firmware`` with the firmware transfer commands of
-  IEC 62386-105, and a ``FirmwareAddress`` family in ``dali.address``
-  for their 32-bit addressing. Bit 24 of the frame selects the address
-  space, so the family splits into ``FirmwareGearShort`` /
-  ``FirmwareDeviceShort`` and the corresponding broadcast and
-  broadcast-unaddressed classes, in the same way as ``GearShort`` and
-  ``DeviceShort``. There is no group addressing, and an ``int`` is not
-  accepted as a destination because a short address on its own does not
-  say which address space is meant.
+  IEC 62386-105, carried in 32-bit forward frames. Firmware transfer
+  does not introduce a new address space: ``GearShort``,
+  ``GearBroadcast``, ``GearBroadcastUnaddressed``, ``DeviceShort``,
+  ``DeviceBroadcast`` and ``DeviceBroadcastUnaddressed`` now encode
+  into and decode from 32-bit frames as well as their own, with bit 24
+  of the frame selecting the address space just as the frame size does
+  in parts 102 and 103. There is no group addressing in part 105, so a
+  group address is rejected as a destination, and an ``int`` is not
+  accepted either because a short address on its own does not say
+  which address space is meant.
+
+- ``dali.address.Address.required_frame_size`` has been removed. It
+  had no users, and an address may now be valid in more than one frame
+  size.
 
 - New module ``dali.firmware_sequences`` with sequences that transfer a
   firmware image to control gear or a control device, and that find the

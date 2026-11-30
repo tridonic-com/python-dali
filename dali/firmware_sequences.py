@@ -5,10 +5,10 @@ that yield commands and are sent the response to each one.  Pass them
 to a driver's send() method.
 
 A firmware transfer frame is addressed to control gear or to control
-devices, chosen by bit 24 of the frame, so a destination here is one
-of the dali.address.FirmwareAddress classes and says which of the two
-it means: FirmwareGearShort(3) and FirmwareDeviceShort(3) are
-different units.  See the addressing notes in dali.firmware.
+devices, chosen by bit 24 of the frame, so a destination here is a
+dali.address short address or broadcast and says which of the two it
+means: GearShort(3) and DeviceShort(3) are different units.  See the
+addressing notes in dali.firmware.
 
 One bus unit may contain both, though.  Part 105 section 4.2 says
 that a bus unit may hold several logical units, that starting a
@@ -55,6 +55,7 @@ from dali.firmware import (
     CancelFirmwareUpdate,
     EnableRestart,
     FinishFirmwareUpdate,
+    FirmwareDestination,
     QueryBlock0Accepted,
     QueryBlockIncompleteOrFault,
     QueryFirmwareRestartEnabled,
@@ -81,7 +82,7 @@ class FirmwareUpdateTarget(NamedTuple):
     Two targets may share a short address - control gear A3 and
     control device A3 - and still be different units.
     """
-    destination: address.FirmwareAddress
+    destination: FirmwareDestination
     address: int
     control_device: bool
     features: int
@@ -126,16 +127,17 @@ def FindFirmwareUpdateTargets(
     """
     if addresses is None:
         addresses = range(64)
-    spaces: list[Callable[[int], address.FirmwareAddress]] = []
+    spaces: list[Callable[[int], FirmwareDestination]] = []
     if control_gear:
-        spaces.append(address.FirmwareGearShort)
+        spaces.append(address.GearShort)
     if control_devices:
-        spaces.append(address.FirmwareDeviceShort)
+        spaces.append(address.DeviceShort)
     found = []
     for a in addresses:
         for cls in spaces:
             destination = cls(a)
-            control_device = destination.is_control_device
+            control_device = isinstance(
+                destination, address.DeviceAddress)
             features = _query_value(
                 (yield QueryFirmwareUpdateFeatures(destination)))
             if features is None:
@@ -152,7 +154,7 @@ def FindFirmwareUpdateTargets(
 
 
 def _wait_until_ready(
-    destination: address.FirmwareAddress,
+    destination: FirmwareDestination,
     interval: float,
     timeout: float,
 ) -> DALISequence[None]:
@@ -178,7 +180,7 @@ def _wait_until_ready(
 
 
 def _transfer_block(
-    destination: address.FirmwareAddress,
+    destination: FirmwareDestination,
     number: int,
     data: bytes,
     verify: bool,
@@ -213,7 +215,7 @@ def _transfer_block(
 
 
 def RestartFirmwareUpdateTarget(
-    destination: address.FirmwareAddress,
+    destination: FirmwareDestination,
     *,
     verify: bool = True,
 ) -> DALISequence[None]:
@@ -235,7 +237,7 @@ def RestartFirmwareUpdateTarget(
 
 
 def FirmwareUpdate(
-    destination: address.FirmwareAddress,
+    destination: FirmwareDestination,
     image: bytes,
     *,
     block_size: int,
@@ -251,12 +253,12 @@ def FirmwareUpdate(
 
     Returns the number of blocks transferred.
 
-    destination is a dali.address.FirmwareAddress, which says both
-    which unit is meant and which address space it is in: a bare
-    integer is not accepted, because a short address alone does not
-    distinguish control gear A3 from control device A3.
+    destination is a dali.address short address or broadcast, which
+    says both which unit is meant and which address space it is in:
+    a bare integer is not accepted, because a short address alone
+    does not distinguish control gear A3 from control device A3.
 
-    A FirmwareGearBroadcast or FirmwareDeviceBroadcast updates every
+    A GearBroadcast or DeviceBroadcast updates every
     unit in that address space at once, which is only sensible when
     they are all the same product: the queries that check progress
     cannot be used, because more than one unit would answer at the
@@ -293,7 +295,7 @@ def FirmwareUpdate(
     if verify is None:
         verify = isinstance(
             destination,
-            (address.FirmwareGearShort, address.FirmwareDeviceShort))
+            (address.GearShort, address.DeviceShort))
     if block_size < 1:
         raise ValueError("block_size must be at least one byte")
     if not 0 <= padding <= 0xFF:

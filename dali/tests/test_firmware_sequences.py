@@ -64,7 +64,7 @@ IMAGE = bytes(range(10))
 class TestFirmwareUpdate(unittest.TestCase):
     def test_unverified_update_frame_sequence(self) -> None:
         """a broadcast update sends start, blocks, finish and restart"""
-        seq = FirmwareUpdate(address.FirmwareGearBroadcast(), IMAGE, block_size=6)
+        seq = FirmwareUpdate(address.GearBroadcast(), IMAGE, block_size=6)
         sent, blocks = _run(seq)
 
         self.assertEqual(blocks, 2)
@@ -88,7 +88,7 @@ class TestFirmwareUpdate(unittest.TestCase):
                          [0x000102, 0x030405, 0x060708, 0x09FFFF])
 
     def test_padding_byte_is_configurable(self) -> None:
-        seq = FirmwareUpdate(address.FirmwareGearBroadcast(), IMAGE,
+        seq = FirmwareUpdate(address.GearBroadcast(), IMAGE,
                              block_size=6, padding=0x00)
         sent, _ = _run(seq)
         data = [c.data for c in sent
@@ -97,7 +97,7 @@ class TestFirmwareUpdate(unittest.TestCase):
 
     def test_block_size_that_is_not_a_multiple_of_three(self) -> None:
         """a block is always a whole number of frames"""
-        seq = FirmwareUpdate(address.FirmwareGearBroadcast(), b"\x01\x02\x03\x04",
+        seq = FirmwareUpdate(address.GearBroadcast(), b"\x01\x02\x03\x04",
                              block_size=4)
         sent, blocks = _run(seq)
         self.assertEqual(blocks, 1)
@@ -107,7 +107,7 @@ class TestFirmwareUpdate(unittest.TestCase):
 
     def test_verified_update_of_a_short_address(self) -> None:
         """a short address is queried about the image and each block"""
-        seq = FirmwareUpdate(address.FirmwareGearShort(3), IMAGE, block_size=6)
+        seq = FirmwareUpdate(address.GearShort(3), IMAGE, block_size=6)
         sent, blocks = _run(seq, {
             firmware.QueryFirmwareUpdateFeatures: 0x01,
             firmware.QueryBlock0Accepted: 0xFF,
@@ -137,13 +137,13 @@ class TestFirmwareUpdate(unittest.TestCase):
         # Every addressed command went to the address we asked for
         for cmd in sent:
             if isinstance(cmd, firmware._AddressedFirmwareCommand):
-                self.assertEqual(cmd.destination, address.FirmwareGearShort(3))
+                self.assertEqual(cmd.destination, address.GearShort(3))
 
     def test_integer_destination_is_rejected(self) -> None:
         """a short address alone does not say which address space
 
         Bit 24 of the frame picks control gear or control devices, so
-        FirmwareGearShort or FirmwareDeviceShort has to be named.
+        GearShort or DeviceShort has to be named.
         """
         with self.assertRaises(ValueError):
             _run(FirmwareUpdate(
@@ -151,7 +151,7 @@ class TestFirmwareUpdate(unittest.TestCase):
                 IMAGE, block_size=6, verify=False))
 
     def test_faulty_block_is_retried(self) -> None:
-        seq = FirmwareUpdate(address.FirmwareGearShort(3), b"\x01\x02\x03",
+        seq = FirmwareUpdate(address.GearShort(3), b"\x01\x02\x03",
                              block_size=3, retries=2, restart=False)
         sent, blocks = _run(seq, {
             firmware.QueryFirmwareUpdateFeatures: 0x01,
@@ -168,7 +168,7 @@ class TestFirmwareUpdate(unittest.TestCase):
                          [type(c) for c in sent])
 
     def test_update_is_cancelled_when_every_retry_is_faulty(self) -> None:
-        seq = FirmwareUpdate(address.FirmwareGearShort(3), b"\x01\x02\x03",
+        seq = FirmwareUpdate(address.GearShort(3), b"\x01\x02\x03",
                              block_size=3, retries=1)
         with self.assertRaises(DALISequenceError):
             sent, _ = _run(seq, {
@@ -179,7 +179,7 @@ class TestFirmwareUpdate(unittest.TestCase):
 
     def test_cancel_is_sent_after_a_failure(self) -> None:
         sent: list[Command] = []
-        seq = FirmwareUpdate(address.FirmwareGearShort(3), b"\x01\x02\x03",
+        seq = FirmwareUpdate(address.GearShort(3), b"\x01\x02\x03",
                              block_size=3, retries=0)
         with self.assertRaises(DALISequenceError):
             _run(seq, {
@@ -192,7 +192,7 @@ class TestFirmwareUpdate(unittest.TestCase):
     def test_rejected_block_0_is_not_retried(self) -> None:
         """a unit that refuses the image is not asked again"""
         sent: list[Command] = []
-        seq = FirmwareUpdate(address.FirmwareGearShort(3), IMAGE,
+        seq = FirmwareUpdate(address.GearShort(3), IMAGE,
                              block_size=6, retries=3)
         with self.assertRaises(DALISequenceError):
             _run(seq, {
@@ -206,13 +206,13 @@ class TestFirmwareUpdate(unittest.TestCase):
     def test_silent_unit_fails_the_features_query(self) -> None:
         """verification notices a unit that does not support the update"""
         with self.assertRaises(DALISequenceError):
-            _run(FirmwareUpdate(address.FirmwareGearShort(3), IMAGE,
+            _run(FirmwareUpdate(address.GearShort(3), IMAGE,
                                 block_size=6))
 
     def test_receiver_that_never_becomes_ready_times_out(self) -> None:
         """a unit that stops answering is not mistaken for a busy one"""
         sent: list[Command] = []
-        seq = FirmwareUpdate(address.FirmwareGearShort(3), b"\x01\x02\x03",
+        seq = FirmwareUpdate(address.GearShort(3), b"\x01\x02\x03",
                              block_size=3, ready_poll_interval=0.01,
                              ready_poll_timeout=0.05)
         with self.assertRaises(DALISequenceError):
@@ -229,7 +229,7 @@ class TestFirmwareUpdate(unittest.TestCase):
         self.assertIsInstance(sent[-1], firmware.CancelFirmwareUpdate)
 
     def test_restart_can_be_skipped(self) -> None:
-        seq = FirmwareUpdate(address.FirmwareGearBroadcast(), IMAGE,
+        seq = FirmwareUpdate(address.GearBroadcast(), IMAGE,
                              block_size=6, restart=False)
         sent, _ = _run(seq)
         self.assertIsInstance(sent[-1], firmware.FinishFirmwareUpdate)
@@ -239,10 +239,10 @@ class TestFirmwareUpdate(unittest.TestCase):
                        {"block_size": 6, "padding": 256},
                        {"block_size": 6, "padding": -1}):
             with self.assertRaises(ValueError):
-                _run(FirmwareUpdate(address.FirmwareGearBroadcast(),
+                _run(FirmwareUpdate(address.GearBroadcast(),
                                     IMAGE, **kwargs))  # type: ignore[arg-type]
         with self.assertRaises(ValueError):
-            _run(FirmwareUpdate(address.FirmwareGearBroadcast(), b"",
+            _run(FirmwareUpdate(address.GearBroadcast(), b"",
                                 block_size=6))
         with self.assertRaises(ValueError):
             _run(FirmwareUpdate(
@@ -255,7 +255,7 @@ class TestFirmwareUpdate(unittest.TestCase):
         The driver closes the generator in a finally block; yielding
         during a close would raise RuntimeError.
         """
-        seq = FirmwareUpdate(address.FirmwareGearBroadcast(), IMAGE, block_size=6)
+        seq = FirmwareUpdate(address.GearBroadcast(), IMAGE, block_size=6)
         next(seq)
         seq.close()
 
@@ -263,7 +263,7 @@ class TestFirmwareUpdate(unittest.TestCase):
 class TestRestart(unittest.TestCase):
     def test_restart_is_enabled_first(self) -> None:
         sent, _ = _run(
-            RestartFirmwareUpdateTarget(address.FirmwareGearShort(5)),
+            RestartFirmwareUpdateTarget(address.GearShort(5)),
             {firmware.QueryFirmwareRestartEnabled: 0xFF})
         self.assertEqual([type(c) for c in sent],
                          [firmware.EnableRestart,
@@ -272,11 +272,11 @@ class TestRestart(unittest.TestCase):
 
     def test_restart_that_is_not_enabled_raises(self) -> None:
         with self.assertRaises(DALISequenceError):
-            _run(RestartFirmwareUpdateTarget(address.FirmwareGearShort(5)))
+            _run(RestartFirmwareUpdateTarget(address.GearShort(5)))
 
     def test_restart_without_verification(self) -> None:
         sent, _ = _run(
-            RestartFirmwareUpdateTarget(address.FirmwareGearShort(5),
+            RestartFirmwareUpdateTarget(address.GearShort(5),
                                         verify=False))
         self.assertEqual([type(c) for c in sent],
                          [firmware.EnableRestart,
@@ -296,7 +296,7 @@ class TestFindFirmwareUpdateTargets(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0].address, 0)
         self.assertTrue(found[0].control_device)
-        self.assertEqual(found[0].destination, address.FirmwareDeviceShort(0))
+        self.assertEqual(found[0].destination, address.DeviceShort(0))
         self.assertEqual(found[0].features, 3)
         self.assertEqual(found[0].version, 2)
         # The version is only asked for once the features query answered
@@ -310,22 +310,22 @@ class TestFindFirmwareUpdateTargets(unittest.TestCase):
         self.assertEqual(found, [])
         self.assertEqual(len(sent), 128)
         assert isinstance(sent[0], firmware._AddressedFirmwareCommand)
-        self.assertEqual(sent[0].destination, address.FirmwareGearShort(0))
+        self.assertEqual(sent[0].destination, address.GearShort(0))
         assert isinstance(sent[1], firmware._AddressedFirmwareCommand)
-        self.assertEqual(sent[1].destination, address.FirmwareDeviceShort(0))
+        self.assertEqual(sent[1].destination, address.DeviceShort(0))
         assert isinstance(sent[-1], firmware._AddressedFirmwareCommand)
-        self.assertEqual(sent[-1].destination, address.FirmwareDeviceShort(63))
+        self.assertEqual(sent[-1].destination, address.DeviceShort(63))
 
     def test_one_address_space_can_be_scanned_alone(self) -> None:
         sent, _ = _run(FindFirmwareUpdateTargets(control_devices=False))
         self.assertEqual(len(sent), 64)
         assert isinstance(sent[-1], firmware._AddressedFirmwareCommand)
-        self.assertEqual(sent[-1].destination, address.FirmwareGearShort(63))
+        self.assertEqual(sent[-1].destination, address.GearShort(63))
 
         sent, _ = _run(FindFirmwareUpdateTargets(control_gear=False))
         self.assertEqual(len(sent), 64)
         assert isinstance(sent[-1], firmware._AddressedFirmwareCommand)
-        self.assertEqual(sent[-1].destination, address.FirmwareDeviceShort(63))
+        self.assertEqual(sent[-1].destination, address.DeviceShort(63))
 
     def test_a_unit_that_does_not_report_a_version(self) -> None:
         _, found = _run(

@@ -46,7 +46,6 @@ _bad_frame_length = IncompatibleFrame("Unsupported frame size")
 class Address:
     """An address for one or more ballasts."""
 
-    required_frame_size: Optional[int] = None
     _addrtypes: list[type[Address]] = []
 
     def __init_subclass__(cls) -> None:
@@ -76,52 +75,23 @@ class Address:
 
 
 class GearAddress(Address):
-    """Base class for control gear addresses"""
+    """Base class for control gear addresses
 
-    required_frame_size = 16
+    Control gear is addressed in the 16-bit forward frames of part
+    102, and - for short addressing and the two broadcasts - in the
+    32-bit firmware transfer frames of part 105.  See dali.firmware
+    for the part 105 frame layout.
+    """
 
 
 class DeviceAddress(Address):
-    """Base class for control device addresses"""
+    """Base class for control device addresses
 
-    required_frame_size = 24
-
-
-class FirmwareAddress(Address):
-    """Base class for addresses in 32-bit firmware transfer frames
-
-    IEC 62386-105 firmware transfer frames are 32 bits long and carry
-    their destination in the most significant byte.  Table 1 of that
-    document gives the encoding, in bits 31 down to 24:
-
-        addressing method       bits 31..24
-        ----------------------  -----------
-        short addressing        0AAAAAAx
-        broadcast unaddressed   1111110x
-        broadcast               1111111x
-
-    All other address byte values are reserved, with the exception of
-    the two data transfer commands, which use the address byte to
-    identify themselves instead; see dali.firmware.
-
-    Bit 24 - shown as "x" above - selects the address space: 0 is
-    control gear and 1 is control devices.  Per section 9.2, a bus
-    unit discards a short, broadcast or broadcast-unaddressed command
-    whose bit 24 does not match its own type, so a firmware transfer
-    is addressed to control gear or to control devices in just the
-    same way as a 16-bit or 24-bit frame - hence the separate
-    FirmwareGear* and FirmwareDevice* classes below, mirroring the
-    GearAddress and DeviceAddress families.
-
-    There is no group address: part 105 Table 1 does not define one.
+    Control devices are addressed in the 24-bit forward frames of
+    part 103, and - for short addressing and the two broadcasts - in
+    the 32-bit firmware transfer frames of part 105.  See
+    dali.firmware for the part 105 frame layout.
     """
-
-    required_frame_size = 32
-
-    # Bit 24 of the frame: False selects the control gear address
-    # space, True the control device address space.  Each concrete
-    # class below writes the bit itself; this reports which it writes.
-    is_control_device: bool = False
 
 
 class GearBroadcast(GearAddress):
@@ -132,11 +102,17 @@ class GearBroadcast(GearAddress):
         if len(f) == 16:
             if f[15:9] == 0x7F:
                 return cls()
+        elif len(f) == 32:
+            if f[31:25] == 0x7F and not f[24]:
+                return cls()
         return None
 
     def add_to_frame(self, f: ForwardFrame) -> None:
         if len(f) == 16:
             f[15:9] = 0x7F
+        elif len(f) == 32:
+            f[31:25] = 0x7F
+            f[24] = False
         else:
             raise _bad_frame_length
 
@@ -160,11 +136,17 @@ class DeviceBroadcast(DeviceAddress):
         if len(f) == 24:
             if f[16] and f[23:17] == 0x7F:
                 return cls()
+        elif len(f) == 32:
+            if f[31:25] == 0x7F and f[24]:
+                return cls()
         return None
 
     def add_to_frame(self, f: ForwardFrame) -> None:
         if len(f) == 24:
             f[23:17] = 0x7F
+        elif len(f) == 32:
+            f[31:25] = 0x7F
+            f[24] = True
         else:
             raise _bad_frame_length
 
@@ -186,11 +168,17 @@ class GearBroadcastUnaddressed(GearAddress):
         if len(f) == 16:
             if f[15:9] == 0x7E:
                 return cls()
+        elif len(f) == 32:
+            if f[31:25] == 0x7E and not f[24]:
+                return cls()
         return None
 
     def add_to_frame(self, f: ForwardFrame) -> None:
         if len(f) == 16:
             f[15:9] = 0x7E
+        elif len(f) == 32:
+            f[31:25] = 0x7E
+            f[24] = False
         else:
             raise _bad_frame_length
 
@@ -218,11 +206,17 @@ class DeviceBroadcastUnaddressed(DeviceAddress):
         if len(f) == 24:
             if f[16] and f[23:17] == 0x7E:
                 return cls()
+        elif len(f) == 32:
+            if f[31:25] == 0x7E and f[24]:
+                return cls()
         return None
 
     def add_to_frame(self, f: ForwardFrame) -> None:
         if len(f) == 24:
             f[23:17] = 0x7E
+        elif len(f) == 32:
+            f[31:25] = 0x7E
+            f[24] = True
         else:
             raise _bad_frame_length
 
@@ -324,12 +318,19 @@ class GearShort(GearAddress):
         if len(f) == 16:
             if not f[15]:
                 return cls(f[14:9])
+        elif len(f) == 32:
+            if not f[31] and not f[24]:
+                return cls(f[30:25])
         return None
 
     def add_to_frame(self, f: ForwardFrame) -> None:
         if len(f) == 16:
             f[15] = False
             f[14:9] = self.address
+        elif len(f) == 32:
+            f[31] = False
+            f[30:25] = self.address
+            f[24] = False
         else:
             raise _bad_frame_length
 
@@ -369,12 +370,19 @@ class DeviceShort(DeviceAddress):
         if len(f) == 24:
             if f[16] and not f[23]:
                 return cls(f[22:17])
+        elif len(f) == 32:
+            if not f[31] and f[24]:
+                return cls(f[30:25])
         return None
 
     def add_to_frame(self, f: ForwardFrame) -> None:
         if len(f) == 24:
             f[23] = False
             f[22:17] = self.address
+        elif len(f) == 32:
+            f[31] = False
+            f[30:25] = self.address
+            f[24] = True
         else:
             raise _bad_frame_length
 
@@ -383,220 +391,6 @@ class DeviceShort(DeviceAddress):
 
     def __str__(self) -> str:
         return f"<address (control device) {self.address}>"
-
-
-class FirmwareGearBroadcast(FirmwareAddress):
-    """All control gear connected to the network, for firmware transfer"""
-
-    is_control_device = False
-
-    @classmethod
-    def from_frame(cls, f: ForwardFrame) -> Optional[FirmwareGearBroadcast]:
-        if len(f) == 32:
-            if f[31:25] == 0x7F and not f[24]:
-                return cls()
-        return None
-
-    def add_to_frame(self, f: ForwardFrame) -> None:
-        if len(f) == 32:
-            f[31:25] = 0x7F
-            f[24] = False
-        else:
-            raise _bad_frame_length
-
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, FirmwareGearBroadcast)
-
-    def __str__(self) -> str:
-        return "<broadcast (firmware transfer, control gear)>"
-
-
-class FirmwareDeviceBroadcast(FirmwareAddress):
-    """All control devices connected to the network, for firmware transfer"""
-
-    is_control_device = True
-
-    @classmethod
-    def from_frame(cls, f: ForwardFrame) -> Optional[FirmwareDeviceBroadcast]:
-        if len(f) == 32:
-            if f[31:25] == 0x7F and f[24]:
-                return cls()
-        return None
-
-    def add_to_frame(self, f: ForwardFrame) -> None:
-        if len(f) == 32:
-            f[31:25] = 0x7F
-            f[24] = True
-        else:
-            raise _bad_frame_length
-
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, FirmwareDeviceBroadcast)
-
-    def __str__(self) -> str:
-        return "<broadcast (firmware transfer, control device)>"
-
-
-class FirmwareGearBroadcastUnaddressed(FirmwareAddress):
-    """All control gear with no short address, for firmware transfer
-
-    A firmware transfer short address is just the unit's part 102
-    short address, so this is the only way to reach control gear that
-    has not been commissioned - and it reaches all of it at once, so
-    none of the queries that check progress can be used.
-    """
-
-    is_control_device = False
-
-    @classmethod
-    def from_frame(
-            cls, f: ForwardFrame
-    ) -> Optional[FirmwareGearBroadcastUnaddressed]:
-        if len(f) == 32:
-            if f[31:25] == 0x7E and not f[24]:
-                return cls()
-        return None
-
-    def add_to_frame(self, f: ForwardFrame) -> None:
-        if len(f) == 32:
-            f[31:25] = 0x7E
-            f[24] = False
-        else:
-            raise _bad_frame_length
-
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, FirmwareGearBroadcastUnaddressed)
-
-    def __str__(self) -> str:
-        return "<broadcast unaddressed (firmware transfer, control gear)>"
-
-
-class FirmwareDeviceBroadcastUnaddressed(FirmwareAddress):
-    """All control devices with no short address, for firmware transfer
-
-    A firmware transfer short address is just the unit's part 103
-    short address, so this is the only way to reach a control device
-    that has not been commissioned - and it reaches all of them at
-    once, so none of the queries that check progress can be used.
-    """
-
-    is_control_device = True
-
-    @classmethod
-    def from_frame(
-            cls, f: ForwardFrame
-    ) -> Optional[FirmwareDeviceBroadcastUnaddressed]:
-        if len(f) == 32:
-            if f[31:25] == 0x7E and f[24]:
-                return cls()
-        return None
-
-    def add_to_frame(self, f: ForwardFrame) -> None:
-        if len(f) == 32:
-            f[31:25] = 0x7E
-            f[24] = True
-        else:
-            raise _bad_frame_length
-
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, FirmwareDeviceBroadcastUnaddressed)
-
-    def __str__(self) -> str:
-        return "<broadcast unaddressed (firmware transfer, control device)>"
-
-
-class FirmwareGearShort(FirmwareAddress):
-    """The control gear that has this short address, for firmware transfer
-
-    This is not a separate address space.  Nothing in the part 105
-    command set assigns, programs or queries a short address, so
-    control gear can only have one here because it already has one
-    from part 102 commissioning.  FirmwareGearShort(3) is the control
-    gear that GearShort(3) addresses.
-
-    The control gear and control device short address spaces are
-    separate, so control gear A3 and control device A3 are different
-    units.  Bit 24 of the frame tells them apart: this class clears
-    it, FirmwareDeviceShort sets it.
-    """
-
-    is_control_device = False
-
-    def __init__(self, address: int) -> None:
-        if not isinstance(address, int):
-            raise ValueError("address must be an integer")
-        if address < 0 or address > 63:
-            raise ValueError("address must be in the range 0..63")
-        self.address = address
-
-    @classmethod
-    def from_frame(cls, f: ForwardFrame) -> Optional[FirmwareGearShort]:
-        if len(f) == 32:
-            if not f[31] and not f[24]:
-                return cls(f[30:25])
-        return None
-
-    def add_to_frame(self, f: ForwardFrame) -> None:
-        if len(f) == 32:
-            f[31] = False
-            f[30:25] = self.address
-            f[24] = False
-        else:
-            raise _bad_frame_length
-
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, FirmwareGearShort) and \
-            other.address == self.address
-
-    def __str__(self) -> str:
-        return f"<address (firmware transfer, control gear) {self.address}>"
-
-
-class FirmwareDeviceShort(FirmwareAddress):
-    """The control device that has this short address, for firmware transfer
-
-    This is not a separate address space.  Nothing in the part 105
-    command set assigns, programs or queries a short address, so a
-    control device can only have one here because it already has one
-    from part 103 commissioning.  FirmwareDeviceShort(3) is the
-    control device that DeviceShort(3) addresses.
-
-    The control gear and control device short address spaces are
-    separate, so control gear A3 and control device A3 are different
-    units.  Bit 24 of the frame tells them apart: this class sets it,
-    FirmwareGearShort clears it.
-    """
-
-    is_control_device = True
-
-    def __init__(self, address: int) -> None:
-        if not isinstance(address, int):
-            raise ValueError("address must be an integer")
-        if address < 0 or address > 63:
-            raise ValueError("address must be in the range 0..63")
-        self.address = address
-
-    @classmethod
-    def from_frame(cls, f: ForwardFrame) -> Optional[FirmwareDeviceShort]:
-        if len(f) == 32:
-            if not f[31] and f[24]:
-                return cls(f[30:25])
-        return None
-
-    def add_to_frame(self, f: ForwardFrame) -> None:
-        if len(f) == 32:
-            f[31] = False
-            f[30:25] = self.address
-            f[24] = True
-        else:
-            raise _bad_frame_length
-
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, FirmwareDeviceShort) and \
-            other.address == self.address
-
-    def __str__(self) -> str:
-        return f"<address (firmware transfer, control device) {self.address}>"
 
 
 from_frame = Address.from_frame

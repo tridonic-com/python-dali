@@ -11,8 +11,8 @@ There are two frame layouts, both given in part 105 Table 1:
 
        address  0xfb  opcode  0x00
 
-   where the address byte is one of the dali.address.FirmwareAddress
-   family.  These are the commands of Table 6;
+   where the address byte is a dali.address short address or
+   broadcast.  These are the commands of Table 6;
 
  * data transfer commands, which use the address byte to identify
    themselves - 0xcb for BeginBlock and 0xbd for TransferBlockData -
@@ -27,10 +27,9 @@ Part 105 Table 1 encodes the address byte, in bits 31 down to 24, as:
 
     addressing method       bits 31..24   dali.address classes
     ----------------------  ------------  --------------------
-    short addressing        0AAAAAAx      Firmware{Gear,Device}Short
-    broadcast unaddressed   1111110x      Firmware{Gear,Device}-
-                                            BroadcastUnaddressed
-    broadcast               1111111x      Firmware{Gear,Device}Broadcast
+    short addressing        0AAAAAAx      {Gear,Device}Short
+    broadcast unaddressed   1111110x      {Gear,Device}BroadcastUnaddressed
+    broadcast               1111111x      {Gear,Device}Broadcast
 
 All other address byte values are reserved, apart from the two data
 transfer commands above.  There is no group addressing.
@@ -40,8 +39,8 @@ and 1 is control devices.  Section 9.2 requires a bus unit to discard
 a short, broadcast or broadcast-unaddressed command whose bit 24 does
 not match its own type, so firmware transfer is addressed to control
 gear or to control devices in just the same way as the 16-bit and
-24-bit frames are - hence the separate FirmwareGear* and
-FirmwareDevice* address classes.
+24-bit frames are - which is why the ordinary GearAddress and
+DeviceAddress classes serve here too, rather than a separate family.
 
 Two consequences are worth stating, because they are easy to get
 wrong:
@@ -52,11 +51,11 @@ wrong:
    QueryShortAddress, or to their part 103 equivalents.  A bus unit
    has a firmware transfer short address only because it already has
    a short address, from part 102 commissioning if it is control gear
-   or part 103 commissioning if it is a control device.
-   FirmwareGearShort(3) is the unit GearShort(3) addresses, and
-   FirmwareDeviceShort(3) is the unit DeviceShort(3) addresses.
+   or part 103 commissioning if it is a control device.  GearShort(3)
+   means the same unit here as it does in a 16-bit frame.
 
- * Those two units are not the same unit, because the two short
+ * Control gear A3 and control device A3 are not the same unit,
+   because the two short
    address spaces are separate - but they may well be the same *bus
    unit*.  Section 4.2 says that a bus unit may contain several
    logical units, that starting a firmware update on a bus unit
@@ -79,38 +78,48 @@ command in this module has sendtwice = False.
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Union
 
 from dali import address, command, frame
+
+
+# A firmware transfer destination: a short address or one of the two
+# broadcasts, in either address space.  Group addressing does not
+# exist in part 105, and check_destination() rejects it.
+FirmwareDestination = Union[address.GearAddress, address.DeviceAddress]
 
 
 # Bits 23:16 of every addressed firmware transfer command
 _MARKER_BYTE = 0xFB
 
 
-def check_destination(
-        destination: address.FirmwareAddress) -> address.FirmwareAddress:
+def check_destination(destination: FirmwareDestination) -> FirmwareDestination:
     """Check that a valid firmware transfer destination was supplied
 
-    Accepts a dali.address.FirmwareAddress, or an object with an
-    address_obj attribute that is one.  Returns the FirmwareAddress.
+    Accepts the short address and broadcast addresses of
+    dali.address, for either address space, and returns the address.
+
+    Group addressing is rejected: part 105 Table 1 defines no group
+    address.
 
     A bare integer is deliberately not accepted.  Bit 24 of the frame
     selects the control gear or control device address space, so a
     short address on its own does not say which unit is meant; the
-    caller has to choose FirmwareGearShort or FirmwareDeviceShort.
+    caller has to choose GearShort or DeviceShort.
     """
-    if hasattr(destination, 'address_obj'):
-        destination = destination.address_obj
-    if isinstance(destination, address.FirmwareAddress):
+    if isinstance(destination, (address.GearGroup, address.DeviceGroup)):
+        raise ValueError(
+            'firmware transfer has no group addressing: part 105 '
+            'Table 1 defines no group address')
+    if isinstance(destination, (address.GearAddress, address.DeviceAddress)):
         return destination
     if isinstance(destination, int):
         raise ValueError(
             'destination must say which address space it is in: use '
-            'dali.address.FirmwareGearShort or FirmwareDeviceShort '
-            'rather than a bare integer')
-    raise ValueError('destination must be a '
-                     'dali.address.FirmwareAddress object')
+            'dali.address.GearShort or DeviceShort rather than a bare '
+            'integer')
+    raise ValueError('destination must be a dali.address.GearAddress '
+                     'or dali.address.DeviceAddress object')
 
 
 class _FirmwareCommand(command.Command):
@@ -161,7 +170,7 @@ class _AddressedFirmwareCommand(_FirmwareCommand):
     _opcode: Optional[int] = None
     _opcodes: dict[int, type[_AddressedFirmwareCommand]] = {}
 
-    def __init__(self, device: address.FirmwareAddress) -> None:
+    def __init__(self, device: FirmwareDestination) -> None:
         if self._opcode is None:
             raise NotImplementedError
 
@@ -186,7 +195,7 @@ class _AddressedFirmwareCommand(_FirmwareCommand):
             return None
 
         addr = address.from_frame(f)
-        if not isinstance(addr, address.FirmwareAddress):
+        if not isinstance(addr, (address.GearAddress, address.DeviceAddress)):
             return None
 
         cc = cls._opcodes.get(f[15:8])
