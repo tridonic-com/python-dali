@@ -294,9 +294,8 @@ class TestFindFirmwareUpdateTargets(unittest.TestCase):
              firmware.QueryFirmwareTransferVersion: [0x02]})
 
         self.assertEqual(len(found), 1)
-        self.assertEqual(found[0].address, 0)
-        self.assertTrue(found[0].control_device)
         self.assertEqual(found[0].destination, address.DeviceShort(0))
+        self.assertEqual(found[0].destination.address, 0)
         self.assertEqual(found[0].features, 3)
         self.assertEqual(found[0].version, 2)
         # The version is only asked for once the features query answered

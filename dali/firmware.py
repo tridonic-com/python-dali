@@ -78,22 +78,16 @@ command in this module has sendtwice = False.
 
 from __future__ import annotations
 
-from typing import Optional, Union
+from typing import Optional
 
 from dali import address, command, frame
-
-
-# A firmware transfer destination: a short address or one of the two
-# broadcasts, in either address space.  Group addressing does not
-# exist in part 105, and check_destination() rejects it.
-FirmwareDestination = Union[address.GearAddress, address.DeviceAddress]
 
 
 # Bits 23:16 of every addressed firmware transfer command
 _MARKER_BYTE = 0xFB
 
 
-def check_destination(destination: FirmwareDestination) -> FirmwareDestination:
+def check_destination(destination: address.Address) -> address.Address:
     """Check that a valid firmware transfer destination was supplied
 
     Accepts the short address and broadcast addresses of
@@ -170,7 +164,7 @@ class _AddressedFirmwareCommand(_FirmwareCommand):
     _opcode: Optional[int] = None
     _opcodes: dict[int, type[_AddressedFirmwareCommand]] = {}
 
-    def __init__(self, device: FirmwareDestination) -> None:
+    def __init__(self, device: address.Address) -> None:
         if self._opcode is None:
             raise NotImplementedError
 

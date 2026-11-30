@@ -55,7 +55,6 @@ from dali.firmware import (
     CancelFirmwareUpdate,
     EnableRestart,
     FinishFirmwareUpdate,
-    FirmwareDestination,
     QueryBlock0Accepted,
     QueryBlockIncompleteOrFault,
     QueryFirmwareRestartEnabled,
@@ -76,15 +75,12 @@ BYTES_PER_FRAME = 3
 class FirmwareUpdateTarget(NamedTuple):
     """A bus unit that answered a firmware transfer query
 
-    destination is the address the unit answered on, and says which of
-    the two address spaces it is in; address is its short address, for
-    convenience, and control_device says which space it was found in.
-    Two targets may share a short address - control gear A3 and
-    control device A3 - and still be different units.
+    destination is the address the unit answered on: its short
+    address, and - by its class - which of the two address spaces it
+    is in.  Two targets may share a short address - control gear A3
+    and control device A3 - and still be different units.
     """
-    destination: FirmwareDestination
-    address: int
-    control_device: bool
+    destination: address.GearShort | address.DeviceShort
     features: int
     version: Optional[int]
 
@@ -127,7 +123,8 @@ def FindFirmwareUpdateTargets(
     """
     if addresses is None:
         addresses = range(64)
-    spaces: list[Callable[[int], FirmwareDestination]] = []
+    spaces: list[Callable[
+        [int], address.GearShort | address.DeviceShort]] = []
     if control_gear:
         spaces.append(address.GearShort)
     if control_devices:
@@ -136,8 +133,6 @@ def FindFirmwareUpdateTargets(
     for a in addresses:
         for cls in spaces:
             destination = cls(a)
-            control_device = isinstance(
-                destination, address.DeviceAddress)
             features = _query_value(
                 (yield QueryFirmwareUpdateFeatures(destination)))
             if features is None:
@@ -145,8 +140,10 @@ def FindFirmwareUpdateTargets(
             version = _query_value(
                 (yield QueryFirmwareTransferVersion(destination)))
             found.append(FirmwareUpdateTarget(
-                destination, a, control_device, features, version))
-            kind = "control device" if control_device else "control gear"
+                destination, features, version))
+            kind = ("control device"
+                    if isinstance(destination, address.DeviceShort)
+                    else "control gear")
             yield progress(
                 message=f"Short address {a} ({kind}): firmware update "
                 f"features {features:#04x}, version {version}")
@@ -154,7 +151,7 @@ def FindFirmwareUpdateTargets(
 
 
 def _wait_until_ready(
-    destination: FirmwareDestination,
+    destination: address.Address,
     interval: float,
     timeout: float,
 ) -> DALISequence[None]:
@@ -180,7 +177,7 @@ def _wait_until_ready(
 
 
 def _transfer_block(
-    destination: FirmwareDestination,
+    destination: address.Address,
     number: int,
     data: bytes,
     verify: bool,
@@ -215,7 +212,7 @@ def _transfer_block(
 
 
 def RestartFirmwareUpdateTarget(
-    destination: FirmwareDestination,
+    destination: address.Address,
     *,
     verify: bool = True,
 ) -> DALISequence[None]:
@@ -237,7 +234,7 @@ def RestartFirmwareUpdateTarget(
 
 
 def FirmwareUpdate(
-    destination: FirmwareDestination,
+    destination: address.Address,
     image: bytes,
     *,
     block_size: int,
@@ -288,8 +285,10 @@ def FirmwareUpdate(
 
     If anything goes wrong the update is cancelled on the way out, so
     that the target does not sit waiting for the rest of an image that
-    is not coming.  Note that a driver runs the whole sequence as one
-    transaction, so nothing else can use the bus until it finishes.
+    is not coming.  Note that a driver runs the sequence as a
+    transaction, but every sleep() in it breaks that transaction and
+    lets other bus masters transmit, so the bus is not held for the
+    whole of the update.
     """
     destination = check_destination(destination)
     if verify is None:
